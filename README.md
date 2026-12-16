@@ -6,7 +6,7 @@ An independent, noncommercial research dashboard for Saskatchewan and the adjoin
 
 Choose a subdivision to see the forecast, official alerts and nearby gauges. Check the source time and any missing or stale readings before using a value. This dashboard cannot establish track condition or authorize movement. Use [official warnings](https://weather.gc.ca/) and follow the railway’s operating procedures.
 
-The SQWASH flowchart compares two historical cases. It shows where local reports helped narrow a search. It supplies no live alerts or inspection instructions.
+The SQWASH overview compares two historical cases. [Armley](https://orgonag.github.io/railway-weather/#sqwash-armley) and [Mozart](https://orgonag.github.io/railway-weather/#sqwash-mozart) show how local reports narrowed the search. Step through the alerts, notices and maps or open the short flowchart. These are historical findings. The site sends no alerts or inspection instructions.
 
 ## Updates
 
