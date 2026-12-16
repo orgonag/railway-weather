@@ -7,6 +7,8 @@ The ECCC climate day is retained as a date. SNOW_ON_GROUND is depth in cm
 import datetime as dt
 import json
 import re
+import time
+from urllib.error import URLError
 from zoneinfo import ZoneInfo
 
 from refresh_temperature_observations import (
@@ -29,7 +31,14 @@ def observations(bbox, start, end):
     for _ in range(MAX_PAGES):
         url = query(COLLECTION + '/items', f='json', bbox=bbox, properties=FIELDS,
                     datetime=f'{start}/{end}', offset=offset, limit=PAGE_SIZE)
-        page, _ = fetch_json(url, allow_next=True)
+        try:
+            page, _ = fetch_json(url, allow_next=True)
+        except (TimeoutError, URLError) as error:
+            if not isinstance(getattr(error, 'reason', error), TimeoutError):
+                raise
+            # Retry the same page once. Counts and duplicate detection still cover the full query.
+            time.sleep(2)
+            page, _ = fetch_json(url, allow_next=True)
         if total is None:
             total = page.get('numberMatched')
         rows = page['features']

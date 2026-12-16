@@ -107,6 +107,9 @@ def due(key, previous, now):
     # Compare UTC slots to avoid accumulating scheduler delay on each update.
     seconds = HOURS[key]*3600
     checked = datetime.fromisoformat(timestamp(previous['checkedAt']))
+    if key == 'stationSnow' and previous.get('state') in ('retained', 'unavailable'):
+        # Recover at the next job after a timeout, without waiting for another six-hour slot.
+        return (now-checked).total_seconds() >= 600
     return int(checked.timestamp())//seconds < int(now.timestamp())//seconds
 
 
