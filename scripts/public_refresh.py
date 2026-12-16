@@ -28,7 +28,7 @@ HOURS = {**dict.fromkeys(FEEDS, 3), 'warnings': 1, 'maps': 1, 'temperatures': 1,
          'gauges': 1, 'federalForecasts': 1, 'stationSnow': 6}
 MAX_BYTES = 25_000_000
 KEYS = ('label', 'state', 'checkedAt', 'lastSuccessAt', 'dataAt', 'dataTimeBasis', 'coverage',
-        'archiveAttemptAt', 'archiveCheckedAt')
+        'archiveAttemptAt', 'archiveCheckedAt', 'retryPending')
 
 
 def download(site, name, version):
@@ -107,8 +107,9 @@ def due(key, previous, now):
     # Compare UTC slots to avoid accumulating scheduler delay on each update.
     seconds = HOURS[key]*3600
     checked = datetime.fromisoformat(timestamp(previous['checkedAt']))
-    if key == 'stationSnow' and previous.get('state') in ('retained', 'unavailable'):
-        # Recover at the next job after a timeout, without waiting for another six-hour slot.
+    if (key in ('stationSnow', 'drainageWeek') and previous.get('state') in ('retained', 'unavailable')
+            or key == 'drainageWeek' and previous.get('retryPending')):
+        # Retry failed downloads on the next eligible job. Missing weather fields alone are not errors.
         return (now-checked).total_seconds() >= 600
     return int(checked.timestamp())//seconds < int(now.timestamp())//seconds
 

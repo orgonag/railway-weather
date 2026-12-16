@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Modelled drainage context for seven prior and seven current/next Regina days."""
+import argparse
 import datetime as dt
+from http.client import HTTPException
 import json
 import math
 from pathlib import Path
@@ -9,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 
 import upstream_weather
-from open_meteo import ForecastCooldown, get_json
+from open_meteo import DRAINAGE_TIMEOUT, ForecastCooldown, get_json
 from refresh_water_coverage import atomic_json
 
 DATA = Path(__file__).resolve().parents[1] / 'public/data'
@@ -130,7 +132,7 @@ def batch(points, today):
                            longitude=','.join(str(p['lon']) for p in points),
                            hourly=','.join(UNITS), models=MODEL, timezone='America/Regina', past_days=7,
                            forecast_days=8, temperature_unit='celsius', precipitation_unit='mm'))
-    response = get_json(ENDPOINT + '?' + query)
+    response = get_json(ENDPOINT + '?' + query, timeout=DRAINAGE_TIMEOUT, retry=False)
     fetched = dt.datetime.now(dt.timezone.utc).isoformat()
     rows = response if isinstance(response, list) else [response]
     if len(rows) != len(points):
@@ -146,42 +148,102 @@ def batch(points, today):
     return result
 
 
-def main():
+def this_cycle(row, started):
+    """Successful work from this three-hour UTC window can be reused on a retry."""
+    if not row or not row.get('fetchedAt') or row.get('model') != MODEL:
+        return False
+    when = dt.datetime.fromisoformat(row['fetchedAt'])
+    return when <= started and when.timestamp() // 10800 == started.timestamp() // 10800
+
+
+def main(budget=600):
+    # Leave room for a final atomic write before the parent enforces its hard limit.
+    deadline = time.monotonic() + budget - 5
+    started = dt.datetime.now(dt.timezone.utc)
     network = json.loads((DATA / 'network.json').read_text())
     points = locations(network, include_structures=False)
     sampling = upstream_weather.plan() if 'tracks' in network else dict(extra=[], basins=[])
     points.extend(sampling['extra'])
     output = DATA / 'drainage-week.json'
-    prior = json.loads(output.read_text())['points'] if output.exists() else {}
-    today = dt.datetime.now(CST).date()
-    updates, errors = {}, []
-    for i in range(0, len(points), BATCH_SIZE):
+    prior = json.loads(output.read_text()) if output.exists() else {}
+    retry = bool(prior.get('errors'))
+    # A failed point can keep its own timestamp only at its original coordinates.
+    saved = {p['id']: prev for p in points if (prev := prior.get('points', {}).get(p['id']))
+             and (prev.get('lat'), prev.get('lon')) == (p['lat'], p['lon'])}
+    pending = [p for p in points if not (retry and this_cycle(saved.get(p['id']), started))]
+    if len(pending) > BATCH_SIZE:
+        pending.sort(key=lambda p: saved.get(p['id'], {}).get('fetchedAt') or '')
+    jobs = [('track', pending[i:i+BATCH_SIZE]) for i in range(0, len(pending), BATCH_SIZE)]
+
+    # Always publish the ordered basin roster. Missing groups have no cells or votes.
+    old = {b['id']: b for b in prior.get('upstream', {}).get('basins', [])}
+    basins = {}
+    for group in sampling['basins']:
+        key = group['id']
+        meta = {k: group[k] for k in ('id', 'name', 'stations', 'sites')}
+        meta.update(requested=len(group['probes']), model=MODEL)
+        previous = old.get(key)
+        if (retry and this_cycle(previous, started)
+                and all(previous.get(k) == v for k, v in meta.items())):
+            basins[key] = previous
+        else:
+            basins[key] = dict(meta, cells=[], fetchedAt=None)
+    for group in sorted(sampling['basins'], key=lambda g: old.get(g['id'], {}).get('fetchedAt') or ''):
+        if basins[group['id']]['fetchedAt'] is None:
+            jobs.append(('basin', group))
+
+    errors = []
+    updated_points = updated_basins = 0
+
+    def save(issues):
+        atomic_json(output, dict(
+            pointScope='track', source='Open-Meteo Forecast API · modelled hourly weather at track samples and added track points',
+            upstream=dict(extra=sampling['extra'], basins=list(basins.values()), source=sampling.get('source')),
+            fetchedAt=dt.datetime.now(dt.timezone.utc).isoformat(), points=saved, errors=issues))
+
+    for index, (kind, job) in enumerate(jobs):
+        if time.monotonic() + DRAINAGE_TIMEOUT + 2 >= deadline:
+            errors.append(f'Time budget reached with {len(jobs)-index} batches pending')
+            break
+        if index:
+            time.sleep(2)
+        today = dt.datetime.now(CST).date()
         try:
-            updates.update(batch(points[i:i+BATCH_SIZE], today))
-        except (ValueError, KeyError, TypeError, OSError) as exc:
-            errors.append(f'Batch {i//BATCH_SIZE+1}: {exc}')
+            if kind == 'track':
+                result = batch(job, today)
+            else:
+                if len(job['probes']) < 3:
+                    raise ValueError('Insufficient basin probes')
+                result = upstream_weather.fetch(job, today, ENDPOINT, MODEL)
+            acquired = dt.datetime.now(dt.timezone.utc)
+            if acquired.astimezone(CST).date() != today:
+                raise ValueError('Local date changed during request')
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, HTTPException) as exc:
+            reason = f'HTTP {exc.code}' if isinstance(exc, HTTPError) else type(exc).__name__
+            message = f'{kind} batch {index+1}/{len(jobs)}: {reason}'
+            print(message, flush=True)
+            errors.append(message)
             if isinstance(exc, ForecastCooldown) or isinstance(exc, HTTPError) and exc.code == 429:
                 break
-        if i + BATCH_SIZE < len(points):
-            time.sleep(2)
-    if not updates:
-        raise RuntimeError('No drainage points fetched. Prior file retained. ' + ' '.join(errors))
-    # Keep a failed point only at its original location with its original retrieval time.
-    retained = {p['id']: prev for p in points if (prev := prior.get(p['id']))
-                and (prev.get('lat'), prev.get('lon')) == (p['lat'], p['lon'])}
-    # Missing basin batches never inherit a current timestamp or an old vote.
-    basins, issues = upstream_weather.refresh(sampling['basins'], today, ENDPOINT, MODEL) if not errors else ([], [])
-    errors.extend(issues)
-    atomic_json(output, dict(
-        pointScope='track',
-        upstream=dict(extra=sampling['extra'], basins=basins, source=sampling.get('source')),
-        source='Open-Meteo Forecast API · modelled hourly weather at track samples and added track points',
-        fetchedAt=dt.datetime.now(dt.timezone.utc).isoformat(),
-        points={**retained, **updates}, errors=errors))
-    print(f'Updated {len(updates)}/{len(points)} drainage points. {len(errors)} failed batches.')
+            continue
+        if kind == 'track':
+            saved.update(result)
+            updated_points += len(result)
+        else:
+            basins[job['id']].update(cells=result, fetchedAt=acquired.isoformat())
+            updated_basins += 1
+        # A worker killed during a later request leaves this complete file for validation.
+        if saved and index + 1 < len(jobs):
+            save([*errors, 'Refresh interrupted before all batches finished'])
+    if not saved or not (updated_points or updated_basins):
+        raise RuntimeError('No drainage updates. Prior file retained. ' + ' '.join(errors))
+    save(errors)
+    print(f'Updated {updated_points} track points and {updated_basins} basins. {len(errors)} issues.')
     if errors:
         raise SystemExit(1)
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--budget', type=int, default=600)
+    main(parser.parse_args().budget)

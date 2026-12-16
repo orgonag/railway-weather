@@ -203,9 +203,19 @@ def copy_outputs(source, dest, names):
             shutil.copy2(path, dest / name)
 
 
+def basin_progress(before, after):
+    # Basin-only recovery must not change the time attributed to the track forecast.
+    prior = {b['id']: timestamp(b.get('fetchedAt')) for b in before.get('upstream', {}).get('basins', [])}
+    return any((timestamp(b.get('fetchedAt')) or '') > (prior.get(b['id']) or '')
+               for b in after.get('upstream', {}).get('basins', []))
+
+
 def refresh_one(key, feed, data, previous, slow=False, execute=subprocess.run, validate=None, clock=utc):
     path = data / feed.outputs[0]
     args = list(feed.args)
+    limit = feed.timeout * 2 if slow else feed.timeout
+    if key == 'drainageWeek':
+        args.extend(['--budget', str(limit)])
     if key == 'temperatures' and slow:
         args.append('--history')
     if key == 'gauges' and not slow:
@@ -217,18 +227,32 @@ def refresh_one(key, feed, data, previous, slow=False, execute=subprocess.run, v
         last_success = previous.get('lastSuccessAt')
         changed = False
         try:
-            result = execute([sys.executable, str(ROOT/'scripts'/feed.script), *args],
-                             timeout=(feed.timeout * 2 if slow else feed.timeout), check=False)
-            state, date, basis = content_status(key, json.loads(path.read_bytes()))
+            try:
+                result = execute([sys.executable, str(ROOT/'scripts'/feed.script), *args],
+                                 timeout=limit, check=False)
+                code = result.returncode
+            except subprocess.TimeoutExpired:
+                if key != 'drainageWeek' or not validate:
+                    raise
+                # The child is stopped. Never ship a half-written temporary file.
+                path.with_suffix(path.suffix + '.tmp').unlink(missing_ok=True)
+                # The worker checkpoints each complete batch in the staging area.
+                # Run the same progress and full validation checks as a partial exit.
+                print('Drainage deadline reached. Checking the last complete batch.', flush=True)
+                code = 1
+            fresh = json.loads(path.read_bytes())
+            state, date, basis = content_status(key, fresh)
             unchanged = (backup / path.name).exists() and path.read_bytes() == (backup / path.name).read_bytes()
-            if result.returncode and (unchanged or key not in FORECAST_FEEDS or state != 'partial'):
-                raise ValueError(f'Command exited {result.returncode}')
+            if code and (unchanged or key not in FORECAST_FEEDS or state != 'partial'):
+                raise ValueError(f'Command exited {code}')
             if (backup / path.name).exists() and (key in {'drainageWeek', 'trackSnow', 'regionSnow', 'stationSnow'}
                                                   or key in FORECAST_FEEDS and state == 'partial'):
-                old_date = content_status(key, json.loads((backup / path.name).read_bytes()))[1]
+                prior = json.loads((backup / path.name).read_bytes())
+                old_date = content_status(key, prior)[1]
                 if old_date and (not date or date < old_date):
                     raise ValueError('Source date regressed')
-                if key in FORECAST_FEEDS and state == 'partial' and date == old_date:
+                if (key in FORECAST_FEEDS and state == 'partial' and date == old_date
+                        and not (key == 'drainageWeek' and basin_progress(prior, fresh))):
                     raise ValueError('No newly acquired forecasts in partial response')
             if key == 'temperatures':
                 changed = trim_outlooks(data/'temperature-forecast.json', json.loads(path.read_bytes())['stations'])
@@ -269,6 +293,8 @@ def refresh_one(key, feed, data, previous, slow=False, execute=subprocess.run, v
             elif changed:
                 record['outlooksChanged'] = True
             atomic_json(path, payload)
+        if key == 'drainageWeek' and payload.get('errors'):
+            record['retryPending'] = True
         coverage = reading_coverage(key, payload, record['checkedAt'])
         if coverage:
             record['coverage'] = coverage

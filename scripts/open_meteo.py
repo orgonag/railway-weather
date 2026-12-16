@@ -1,4 +1,4 @@
-"""Open-Meteo request limits shared by both forecast products on the same runner."""
+"""Open-Meteo request limits shared by forecast products on the same runner."""
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 import json
@@ -8,6 +8,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 MAX_RETRY_WAIT = 65
+# Drainage makes 44 sequential requests with two seconds between calls.
+DRAINAGE_TIMEOUT = 10
 COOLDOWN = Path(__file__).resolve().parents[1] / '.cache/open-meteo-retry-at'
 
 
@@ -38,14 +40,14 @@ def retry_delay(header, default, now=None):
             return default
 
 
-def get_json(url):
+def get_json(url, *, timeout=40, retry=True):
     until = read_retry_at()
     if until is not None and until > datetime.now(timezone.utc):
         raise ForecastCooldown(f'Provider requested waiting until {until.isoformat()}')
     for attempt in range(2):
         try:
             request = Request(url, headers={'User-Agent': 'RWP public weather dashboard (github.com/orgonag/railway-weather)'})
-            with urlopen(request, timeout=40) as response:
+            with urlopen(request, timeout=timeout) as response:
                 data = response.read(4_000_001)
                 if len(data) > 4_000_000:
                     raise ValueError('Forecast response exceeds 4 MB')
@@ -56,10 +58,10 @@ def get_json(url):
             delay = retry_delay(error.headers.get('Retry-After'), 60 if error.code == 429 else 5)
             if error.code == 429 or error.headers.get('Retry-After'):
                 save_retry_at(datetime.now(timezone.utc) + timedelta(seconds=min(delay, 365 * 86400)))
-            if attempt or delay > MAX_RETRY_WAIT:
+            if not retry or attempt or delay > MAX_RETRY_WAIT:
                 raise
         except (TimeoutError, URLError):
-            if attempt:
+            if not retry or attempt:
                 raise
             delay = 5
         time.sleep(delay)
