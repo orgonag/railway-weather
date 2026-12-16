@@ -233,6 +233,17 @@ def merge_unit_archive(history, archive):
     return history
 
 
+def restore_derived_days(history, previous):
+    """Recover only flagged unit-derived gaps from the prior published station."""
+    if not previous or previous['station'] != history['station']:
+        return
+    metadata = previous.get('sourceMetadata', {}).get('unitArchive')
+    if not metadata or metadata.get('station') != history['station']:
+        return
+    rows = [row for row in previous['daily'] if row.get('sourceType') == 'derived-unit-values']
+    merge_unit_archive(history, {**metadata, 'daily': rows})
+
+
 def archive_manifest(history):
     observations = [r for r in history['observations'] if r.get('levelM') is not None or r.get('dischargeM3s') is not None]
     daily = [r for r in history['daily'] if r.get('levelM') is not None or r.get('dischargeM3s') is not None]
@@ -502,6 +513,9 @@ def acquire_station(station, now, current_only=False):
             old_meta = previous['sourceMetadata']
             history['sourceMetadata']['retainedDailyFetchedAt'] = old_meta.get('retainedDailyFetchedAt') or previous.get('fetchedAt')
             history['sourceMetadata']['retainedDailySource'] = old_meta.get('retainedDailySource') or old_meta.get('daily')
+    if not (DATA/'unit-history').exists():
+        # Standalone deployments carry derived dates in the validated station history.
+        restore_derived_days(history, previous)
     for archive_path in sorted((DATA/'unit-history').glob(f"{station['station']}-*.json")):
         merge_unit_archive(history, json.loads(archive_path.read_text()))
     history['historyAvailableThrough'] = max((r['date'] for r in history['daily'] if r.get('levelM') is not None or r.get('dischargeM3s') is not None), default=None)

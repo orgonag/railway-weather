@@ -10,7 +10,7 @@ The SQWASH flowchart compares two historical cases. It shows where local reports
 
 ## Updates
 
-GitHub Actions schedules hourly checks. The three-hour forecast cycle runs separately from the observation times. Jobs can start late or fail. The site shows the last validated observations and can contain stale or missing values.
+GitHub Actions schedules hourly checks. The three-hour forecast cycle runs separately from the observation times. Weekly checks refresh daily gauge and temperature archives. Jobs can start late or fail. The site shows the last validated observations and can contain stale or missing values.
 
 [Published feed status](https://orgonag.github.io/railway-weather/data/feed-status.json) gives the times and coverage for the deployed data. The files in this repository seed the first deployment. Scheduled runs restore verified data from the preceding deployment and publish a new site without creating hourly Git commits.
 

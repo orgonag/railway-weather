@@ -27,7 +27,8 @@ from validate_data import validate_all
 HOURS = {**dict.fromkeys(FEEDS, 3), 'warnings': 1, 'maps': 1, 'temperatures': 1,
          'gauges': 1, 'federalForecasts': 1, 'stationSnow': 6}
 MAX_BYTES = 25_000_000
-KEYS = ('label', 'state', 'checkedAt', 'lastSuccessAt', 'dataAt', 'dataTimeBasis', 'coverage')
+KEYS = ('label', 'state', 'checkedAt', 'lastSuccessAt', 'dataAt', 'dataTimeBasis', 'coverage',
+        'archiveAttemptAt', 'archiveCheckedAt')
 
 
 def download(site, name, version):
@@ -109,6 +110,15 @@ def due(key, previous, now):
     return int(checked.timestamp())//seconds < int(now.timestamp())//seconds
 
 
+def archive_due(key, previous, now):
+    """Stagger the weekly daily-record checks. A delayed job can still run later that day."""
+    weekday = {'gauges': 6, 'temperatures': 0}.get(key)
+    if weekday != now.weekday() or now.hour < 7:
+        return False
+    attempt = previous.get('archiveAttemptAt')
+    return not attempt or datetime.fromisoformat(timestamp(attempt)).date() < now.date()
+
+
 def refresh(args):
     now = datetime.now(timezone.utc)
     if args.initial:
@@ -128,7 +138,23 @@ def refresh(args):
         previous = prior['feeds'][key]
         record = previous
         if not args.initial and due(key, previous, now):
-            record = refresh_one(key, feed, DATA, previous, validate=lambda: validate_all(DATA))
+            slow = archive_due(key, previous, now)
+
+            def validate():
+                validate_all(DATA)
+                # An unreviewed station file would break the next restoration from the seed.
+                if slow and file_manifest(DATA).keys() != prior['files'].keys():
+                    raise ValueError('Archive changed the published inventory')
+
+            record = refresh_one(key, feed, DATA, previous, slow=slow, validate=validate)
+            if key in ('temperatures', 'gauges'):
+                for field in ('archiveAttemptAt', 'archiveCheckedAt'):
+                    if previous.get(field):
+                        record[field] = previous[field]
+                if slow:
+                    record['archiveAttemptAt'] = record['checkedAt']
+                    if record['state'] in ('updated', 'partial'):
+                        record['archiveCheckedAt'] = record['checkedAt']
             if key == 'temperatures':
                 roster_changed = record.get('outlooksChanged', False)
         elif key == 'outlooks' and roster_changed:
