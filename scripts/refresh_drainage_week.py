@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Modelled drainage context for seven prior and seven current/next Regina days."""
 import argparse
+from collections import deque
 import datetime as dt
 from http.client import HTTPException
 import json
@@ -201,12 +202,22 @@ def main(budget=600):
             upstream=dict(extra=sampling['extra'], basins=list(basins.values()), source=sampling.get('source')),
             fetchedAt=dt.datetime.now(dt.timezone.utc).isoformat(), points=saved, errors=issues))
 
-    for index, (kind, job) in enumerate(jobs):
-        if time.monotonic() + DRAINAGE_TIMEOUT + 2 >= deadline:
-            errors.append(f'Time budget reached with {len(jobs)-index} batches pending')
+    # First give every location a turn. Transient failures move to the back,
+    # with a short pause before each retry pass and the same overall deadline.
+    queue = deque((i, 0) for i in range(len(jobs)))
+    previous_pass = 0
+    while queue:
+        index, attempt = queue.popleft()
+        kind, job = jobs[index]
+        delay = 2 if index or attempt else 0
+        if attempt > previous_pass:
+            delay = 5 * attempt
+        previous_pass = attempt
+        if time.monotonic() + DRAINAGE_TIMEOUT + delay >= deadline:
+            errors.append(f'Time budget reached with {len(queue)+1} batches pending')
             break
-        if index:
-            time.sleep(2)
+        if delay:
+            time.sleep(delay)
         today = dt.datetime.now(CST).date()
         try:
             if kind == 'track':
@@ -219,12 +230,22 @@ def main(budget=600):
             if acquired.astimezone(CST).date() != today:
                 raise ValueError('Local date changed during request')
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, HTTPException) as exc:
-            reason = f'HTTP {exc.code}' if isinstance(exc, HTTPError) else type(exc).__name__
-            message = f'{kind} batch {index+1}/{len(jobs)}: {reason}'
+            reason = type(getattr(exc, 'reason', exc)).__name__
+            stop = isinstance(exc, ForecastCooldown)
+            transient = isinstance(exc, (OSError, HTTPException))
+            if isinstance(exc, HTTPError):
+                reason = f'HTTP {exc.code}'
+                stop = exc.code == 429 or bool(exc.headers and exc.headers.get('Retry-After'))
+                transient = exc.code in (408, 502, 503, 504)
+            message = f'{kind} batch {index+1}/{len(jobs)}, attempt {attempt+1}: {reason}'
             print(message, flush=True)
-            errors.append(message)
-            if isinstance(exc, ForecastCooldown) or isinstance(exc, HTTPError) and exc.code == 429:
+            if stop:
+                errors.append(message)
                 break
+            if transient and attempt < 2:
+                queue.append((index, attempt + 1))
+            else:
+                errors.append(message)
             continue
         if kind == 'track':
             saved.update(result)
@@ -233,7 +254,7 @@ def main(budget=600):
             basins[job['id']].update(cells=result, fetchedAt=acquired.isoformat())
             updated_basins += 1
         # A worker killed during a later request leaves this complete file for validation.
-        if saved and index + 1 < len(jobs):
+        if saved and queue:
             save([*errors, 'Refresh interrupted before all batches finished'])
     if not saved or not (updated_points or updated_basins):
         raise RuntimeError('No drainage updates. Prior file retained. ' + ' '.join(errors))
