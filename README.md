@@ -1,4 +1,6 @@
-# Railway Weather
+# RADR SQWASH
+
+Railway Assets and Drainage Research with SQWASH
 
 [Weather](https://orgonag.github.io/railway-weather/) · [Drainage](https://orgonag.github.io/railway-weather/#drainage) · [SQWASH findings](https://orgonag.github.io/railway-weather/#sqwash)
 
@@ -6,7 +8,7 @@ An independent, noncommercial research dashboard for Saskatchewan and the adjoin
 
 Choose a subdivision to see the forecast, official alerts and nearby gauges. Check the source time and any missing or stale readings before using a value. This dashboard cannot establish track condition or authorize movement. Use [official warnings](https://weather.gc.ca/) and follow the railway’s operating procedures.
 
-SQWASH opens on [Armley](https://orgonag.github.io/railway-weather/#sqwash-armley). Select [Mozart](https://orgonag.github.io/railway-weather/#sqwash-mozart) for the Wynyard subdivision case. In either tab, step through the alerts, notices and maps or open the short flowchart to see how local reports narrowed the search. These are historical findings. The site sends no alerts or inspection instructions.
+SQWASH stands for Social Queue Washout Alert System for High Water. It opens on [Armley](https://orgonag.github.io/railway-weather/#sqwash-armley). Select [Mozart](https://orgonag.github.io/railway-weather/#sqwash-mozart) for the Wynyard subdivision case. In either tab, step through the alerts, notices and maps or open the short flowchart to see how local reports narrowed the search. These are historical findings. The site sends no alerts or inspection instructions.
 
 ## Updates
 

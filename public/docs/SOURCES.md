@@ -1,6 +1,6 @@
-# Railway Weather · Sources and limits
+# RADR SQWASH · Sources and limits
 
-Railway Weather is an independent, non-commercial research project covering Saskatchewan’s North Line and nearby areas. This site has no official railway or government status. **Never use this map to authorize movement, determine track safety or rule out flooding.** Follow applicable railway procedures and check [official weather alerts](https://weather.gc.ca/?alertTableFilterProv=SK#alerttable) and local advisories.
+Railway Assets and Drainage Research with SQWASH is an independent, non-commercial research project covering Saskatchewan’s North Line and nearby areas. This site has no official railway or government status. **Never use this map to authorize movement, determine track safety or rule out flooding.** Follow applicable railway procedures and check [official weather alerts](https://weather.gc.ca/?alertTableFilterProv=SK#alerttable) and local advisories.
 
 Times use Saskatchewan CST (UTC−6). Check when a reading was taken or a forecast applies. A recent download can contain old data. Missing readings and stale alerts cannot establish an all-clear.
 
@@ -34,6 +34,8 @@ The map uses WSA’s [station directory](https://www.arcgis.com/home/item.html?i
 - Basemap © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). [Tile use policy](https://operations.osmfoundation.org/policies/tiles/).
 
 ## SQWASH historical findings
+
+SQWASH stands for Social Queue Washout Alert System for High Water. The case studies are historical and the site sends no alerts.
 
 The [April 18 high-flow advisory](https://wsask.ca/wsa-issues-high-flow-advisory-for-early-next-week/) provides the regional context. The Watch shown here comes from a reconstruction using archived forecasts and gauge readings. It is separate from an official advisory.
 
